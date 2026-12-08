@@ -1,0 +1,16 @@
+# torch ติดตั้งแยก (CPU) ใน install.sh
+numpy<2
+omegaconf==2.3.0
+Pillow==10.1.0
+einops==0.7.0
+transformers==4.35.0
+trimesh==4.0.5
+imageio
+rembg[cpu]==2.0.69
+fastapi
+uvicorn
+python-multipart
+scikit-build-core
+pybind11
+cmake
+ninja

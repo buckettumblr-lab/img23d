@@ -1,0 +1,5 @@
+.venv/
+TripoSR/
+data/
+app/static/vendor/
+__pycache__/
