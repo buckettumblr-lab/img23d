@@ -3,3 +3,4 @@ TripoSR/
 data/
 app/static/vendor/
 __pycache__/
+app/static/models/

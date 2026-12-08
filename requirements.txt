@@ -6,6 +6,7 @@ einops==0.7.0
 transformers==4.35.0
 trimesh==4.0.5
 imageio
+onnx
 rembg[cpu]==2.0.69
 fastapi
 uvicorn

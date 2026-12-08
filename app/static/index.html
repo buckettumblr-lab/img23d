@@ -14,6 +14,7 @@
     --radius:14px;
   }
   *{box-sizing:border-box}
+  [hidden]{display:none!important}
   body{margin:0;font-family:"Sarabun","Noto Sans Thai","Leelawadee UI",system-ui,sans-serif;background:var(--bg);color:var(--ink);font-size:16px}
   header{display:flex;align-items:center;gap:14px;padding:18px 28px;border-bottom:1px solid var(--line)}
   header h1{font-size:20px;margin:0;font-weight:700;letter-spacing:.2px}
@@ -37,6 +38,12 @@
   .seg button{border:0;background:#fff;padding:10px 2px;font:inherit;font-size:13px;cursor:pointer;border-right:1px solid var(--line);color:var(--ink)}
   .seg button:last-child{border-right:0}
   .seg button.on{background:var(--ink);color:#fff}
+  .seg.two{grid-template-columns:1fr 1fr}
+  .seg button:disabled{color:#b9b09f;cursor:not-allowed}
+  .devnote{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.5}
+  .toggle.off{opacity:.45;pointer-events:none}
+  .pbar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:6px}
+  .pbar i{display:block;height:100%;background:var(--accent);width:0}
   .seg button span{display:block;font-size:11px;opacity:.7}
   .toggle{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border:1px solid var(--line);border-radius:10px;cursor:pointer;background:#fff;user-select:none}
   .toggle .sw{width:44px;height:26px;border-radius:13px;background:#cfc6b3;position:relative;transition:.15s;flex:none}
@@ -98,6 +105,14 @@
     <input id="file" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" hidden>
 
     <h2 style="margin-top:20px">2. ตั้งค่า</h2>
+    <div class="opt">
+      <label class="title">ประมวลผลด้วย</label>
+      <div class="seg two" id="dev">
+        <button data-v="gpu" disabled>GPU เครื่องนี้<span>เร็ว</span></button>
+        <button data-v="server" class="on">เซิร์ฟเวอร์<span>CPU · ช้า</span></button>
+      </div>
+      <div class="devnote" id="devNote">กำลังตรวจ GPU…</div>
+    </div>
     <div class="opt">
       <div class="toggle on" id="rmbg">
         <div>ตัดพื้นหลังอัตโนมัติ<small>ปิดเมื่อภาพเป็น PNG พื้นใสอยู่แล้ว</small></div>
@@ -163,9 +178,12 @@
   </section>
 </main>
 
-<script>
+<script type="module">
+import { checkWebGPU, imageTo3D, isModelCached } from "./gpu3d.js";
 const $ = s => document.querySelector(s);
 const STEPS = [["queued","รอคิว"],["preprocess","ตัดพื้นหลัง / เตรียมภาพ"],["model","AI สร้างรูปทรง 3 มิติ"],["mesh","สร้างพื้นผิวโมเดล"],["export","บันทึกไฟล์"]];
+const GPU_STEPS = [["preprocess","ตัดพื้นหลัง / เตรียมภาพ (เซิร์ฟเวอร์)"],["load","โหลดโมเดล AI เข้าเครื่องนี้"],["model","AI สร้างรูปทรง 3 มิติ (GPU)"],["mesh","สร้างพื้นผิวโมเดล"],["export","บันทึกไฟล์ขึ้นเซิร์ฟเวอร์"]];
+let device = "server", gpuBusy = false;
 let file = null, current = null, pollTimer = null, tick = null, opts = {remove_bg:true, resolution:384, smooth:true, color:false};
 
 // ----- เลือกภาพ -----
@@ -190,11 +208,27 @@ function setFile(f){
 document.querySelectorAll("#res button").forEach(b => b.onclick = () => {
   document.querySelectorAll("#res button").forEach(x => x.classList.remove("on")); b.classList.add("on"); opts.resolution = +b.dataset.v;
 });
+document.querySelectorAll("#dev button").forEach(b => b.onclick = () => {
+  if(b.disabled) return;
+  document.querySelectorAll("#dev button").forEach(x => x.classList.remove("on")); b.classList.add("on"); device = b.dataset.v;
+  $("#color").classList.toggle("off", device === "gpu");
+});
+(async () => {
+  const g = await checkWebGPU();
+  const btn = $('#dev button[data-v="gpu"]');
+  if(g.ok){
+    btn.disabled = false; btn.click();
+    $("#devNote").textContent = `พบ GPU: ${g.name}` + (await isModelCached() ? " · มีโมเดลในเครื่องแล้ว" : " · ครั้งแรกจะโหลดโมเดลประมาณ 0.5–1.7 GB");
+  } else {
+    $("#devNote").textContent = "ใช้ GPU ไม่ได้: " + g.reason;
+  }
+})();
 $("#fg").oninput = e => $("#fgv").textContent = e.target.value + "%";
 
 // ----- ส่งงาน -----
 $("#go").onclick = async () => {
   if(!file) return;
+  if(device === "gpu") return runGPU();
   $("#go").disabled = true;
   const fd = new FormData();
   fd.append("image", file); fd.append("remove_bg", opts.remove_bg); fd.append("resolution", opts.resolution); fd.append("smooth", opts.smooth); fd.append("color", opts.color); fd.append("fg_ratio", $("#fg").value/100);
@@ -206,6 +240,39 @@ $("#go").onclick = async () => {
   }catch(err){ showErr(err.message); }
   finally{ $("#go").disabled = false; }
 };
+async function runGPU(){
+  if(gpuBusy) return showErr("กำลังสร้างโมเดลด้วย GPU อยู่ รอให้เสร็จก่อน");
+  gpuBusy = true; $("#go").disabled = true; $("#formMsg").innerHTML = "";
+  clearInterval(pollTimer); current = null;
+  const t0 = Date.now();
+  const view = (stage, frac) => renderSteps(GPU_STEPS, stage, null, t0, frac);
+  view("preprocess");
+  let job = null;
+  try{
+    const fd = new FormData();
+    fd.append("image", file); fd.append("remove_bg", opts.remove_bg); fd.append("fg_ratio", $("#fg").value/100);
+    fd.append("resolution", opts.resolution); fd.append("smooth", opts.smooth);
+    const r = await fetch("api/prepare", {method:"POST", body:fd});
+    job = await r.json();
+    if(!r.ok) throw new Error(job.detail || "เตรียมภาพไม่สำเร็จ");
+    current = job.id; loadHistory();
+    const res = await imageTo3D(`api/jobs/${job.id}/processed.png`, {resolution: opts.resolution, smooth: opts.smooth}, view);
+    const up = new FormData();
+    up.append("model", new Blob([res.glb], {type:"model/gltf-binary"}), "model.glb");
+    up.append("seconds", (Date.now()-t0)/1000); up.append("gpu", res.device || "");
+    const r2 = await fetch(`api/jobs/${job.id}/result`, {method:"POST", body:up});
+    const j2 = await r2.json();
+    if(!r2.ok) throw new Error(j2.detail || "บันทึกผลไม่สำเร็จ");
+    showModel(j2); markSel();
+  }catch(err){
+    console.error(err);
+    const msg = String(err && err.message || err);
+    if(job && job.id){ const fd = new FormData(); fd.append("error", msg); fetch(`api/jobs/${job.id}/fail`, {method:"POST", body:fd}); }
+    showError({error: msg + " — ลองเลือก “เซิร์ฟเวอร์” แทน"});
+  }finally{
+    gpuBusy = false; $("#go").disabled = false; loadHistory();
+  }
+}
 function showErr(t){ $("#formMsg").innerHTML = `<div class="msg err">${t}</div>`; }
 
 // ----- แสดงผลงาน -----
@@ -218,30 +285,39 @@ async function poll(){
   else showProgress(j);
 }
 function showProgress(j){
+  if(j.status === "client"){
+    if(!gpuBusy) $("#stage").innerHTML = `<div class="center"><div>งานนี้กำลังประมวลผลด้วย GPU ของเครื่องผู้ใช้<br>(ถ้าปิดหน้าเว็บไปแล้ว งานนี้จะไม่เสร็จ ลบทิ้งได้)</div></div>`;
+    return;
+  }
+  renderSteps(STEPS, j.stage, j, (j.started || j.created) * 1000);
+}
+let lastStart = 0;
+function renderSteps(list, stage, j, start, frac){
   $("#actions").hidden = true;
-  const idx = STEPS.findIndex(s => s[0] === j.stage);
-  let el = $("#progress");
-  if(!el){
+  if(!$("#progress")){
     $("#stage").innerHTML = `<div class="center" id="progress"><div class="timer" id="timer">0:00</div><div id="eta"></div><ul class="steps" id="steps"></ul></div>`;
   }
-  $("#steps").innerHTML = STEPS.map((s,i) => `<li class="${i<idx?'done':i===idx?'now':''}"><span class="ic">${i<idx?'✓':''}</span>${s[1]}${s[0]==='queued'&&j.position?` (คิวที่ ${j.position})`:''}</li>`).join("");
-  $("#eta").textContent = `ใช้เวลาประมาณ ${Math.round(j.estimate/60*2)/2 || 1} นาที`;
-  const start = (j.started || j.created) * 1000;
-  clearInterval(tick);
-  const upd = () => { const s = Math.max(0, Math.floor((Date.now()-start)/1000)); const t = $("#timer"); if(t) t.textContent = `${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`; };
-  upd(); tick = setInterval(upd, 1000);
+  const idx = list.findIndex(s => s[0] === stage);
+  $("#steps").innerHTML = list.map((s,i) => `<li class="${i<idx?'done':i===idx?'now':''}"><span class="ic">${i<idx?'✓':''}</span><div style="flex:1">${s[1]}${s[0]==='queued'&&j&&j.position?` (คิวที่ ${j.position})`:''}${i===idx&&frac!=null&&frac>0&&frac<1?`<div class="pbar"><i style="width:${(frac*100).toFixed(1)}%"></i></div>`:''}</div></li>`).join("");
+  $("#eta").textContent = j ? `ใช้เวลาประมาณ ${Math.round(j.estimate/60*2)/2 || 1} นาที` : "";
+  if(start !== lastStart){
+    lastStart = start;
+    clearInterval(tick);
+    const upd = () => { const s = Math.max(0, Math.floor((Date.now()-start)/1000)); const t = $("#timer"); if(t) t.textContent = `${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`; };
+    upd(); tick = setInterval(upd, 1000);
+  }
 }
 function showModel(j){
-  clearInterval(tick);
+  clearInterval(tick); lastStart = 0;
   const base = `api/jobs/${j.id}/`;
   $("#stage").innerHTML = `<model-viewer src="${base}model.glb?t=${j.created}" camera-controls auto-rotate shadow-intensity="0.8" exposure="1.1" environment-image="neutral" touch-action="pan-y"></model-viewer>`;
   $("#dlGlb").href = base + "model.glb"; $("#dlObj").href = base + "model.obj";
-  $("#stats").textContent = `${j.faces.toLocaleString()} หน้า · ${j.seconds} วินาที`;
+  $("#stats").textContent = `${j.faces.toLocaleString()} หน้า · ${j.seconds} วินาที · ${j.device==="client" ? "GPU เครื่องผู้ใช้" : "CPU เซิร์ฟเวอร์"}`;
   $("#actions").hidden = false;
   $("#srcBtn").onclick = () => window.open(base + "processed.png", "_blank");
 }
 function showError(j){
-  clearInterval(tick); $("#actions").hidden = true;
+  clearInterval(tick); lastStart = 0; $("#actions").hidden = true;
   $("#stage").innerHTML = `<div class="center"><div style="font-size:40px">⚠️</div><div><b>สร้างโมเดลไม่สำเร็จ</b></div><div class="msg err">${j.error||""}</div></div>`;
 }
 $("#spin").onclick = () => { const mv = $("model-viewer"); if(mv) mv.autoRotate = !mv.autoRotate; };
@@ -252,11 +328,11 @@ async function loadHistory(){
   const r = await fetch("api/jobs"); const list = await r.json();
   const g = $("#grid");
   if(!list.length){ g.innerHTML = `<div class="empty">ยังไม่มีงาน</div>`; return; }
-  const label = {queued:"รอคิว", running:"กำลังทำ", done:"เสร็จ", error:"ผิดพลาด"};
+  const label = {queued:"รอคิว", running:"กำลังทำ", client:"GPU", done:"เสร็จ", error:"ผิดพลาด"};
   g.innerHTML = list.map(j => `<div class="item" data-id="${j.id}" title="${(j.name||'').replace(/"/g,'')}">
-      ${j.status==='done'||j.stage!=='queued'&&j.stage!=='preprocess' ? `<img src="api/jobs/${j.id}/processed.png" loading="lazy" onerror="this.remove()">` : ''}
+      ${j.status==='done'||j.status==='client'||j.stage!=='queued'&&j.stage!=='preprocess' ? `<img src="api/jobs/${j.id}/processed.png" loading="lazy" onerror="this.remove()">` : ''}
       <span class="tag ${j.status}">${label[j.status]}</span>
-      ${j.status==='done'||j.status==='error' ? `<button class="del" title="ลบ">✕</button>` : ''}</div>`).join("");
+      ${j.status==='done'||j.status==='error'||j.status==='client'&&j.id!==current ? `<button class="del" title="ลบ">✕</button>` : ''}</div>`).join("");
   g.querySelectorAll(".item").forEach(el => {
     el.onclick = () => openJob(el.dataset.id);
     const d = el.querySelector(".del");
