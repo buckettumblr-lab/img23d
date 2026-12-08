@@ -77,7 +77,8 @@ def worker():
             mesh = state["engine"].run(
                 os.path.join(out, job["input"]), out,
                 remove_bg=job["remove_bg"], resolution=job["resolution"],
-                fg_ratio=job["fg_ratio"], progress=progress,
+                fg_ratio=job["fg_ratio"], color=job.get("color", True),
+                smooth=job.get("smooth", False), progress=progress,
             )
             progress("export")
             job.update(eng.export(mesh, out))
@@ -119,6 +120,8 @@ async def create_job(
     remove_bg: bool = Form(True),
     resolution: int = Form(256),
     fg_ratio: float = Form(0.85),
+    color: bool = Form(False),
+    smooth: bool = Form(True),
 ):
     ext = os.path.splitext(image.filename or "")[1].lower()
     if ext not in ALLOWED:
@@ -126,7 +129,7 @@ async def create_job(
     data = await image.read()
     if len(data) > MAX_MB * 1024 * 1024:
         raise HTTPException(400, f"ไฟล์ใหญ่เกิน {MAX_MB} MB")
-    if resolution not in (128, 192, 256, 320):
+    if resolution not in (128, 192, 256, 320, 384, 448, 512):
         raise HTTPException(400, "ความละเอียดไม่ถูกต้อง")
     jid = uuid.uuid4().hex[:12]
     os.makedirs(os.path.join(DATA, jid))
@@ -135,7 +138,7 @@ async def create_job(
     job = {
         "id": jid, "name": image.filename, "input": "input" + ext, "status": "queued", "stage": "queued",
         "created": time.time(), "remove_bg": remove_bg, "resolution": resolution,
-        "fg_ratio": min(max(fg_ratio, 0.5), 0.95),
+        "fg_ratio": min(max(fg_ratio, 0.5), 0.95), "color": color, "smooth": smooth,
     }
     jobs[jid] = job
     _save(job)

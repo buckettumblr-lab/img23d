@@ -33,8 +33,8 @@
   #drop small{font-size:13px}
   .opt{margin-top:16px}
   .opt label.title{display:block;font-size:14px;font-weight:600;margin-bottom:8px}
-  .seg{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);border-radius:10px;overflow:hidden}
-  .seg button{border:0;background:#fff;padding:10px 4px;font:inherit;font-size:14px;cursor:pointer;border-right:1px solid var(--line);color:var(--ink)}
+  .seg{display:grid;grid-template-columns:repeat(5,1fr);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .seg button{border:0;background:#fff;padding:10px 2px;font:inherit;font-size:13px;cursor:pointer;border-right:1px solid var(--line);color:var(--ink)}
   .seg button:last-child{border-right:0}
   .seg button.on{background:var(--ink);color:#fff}
   .seg button span{display:block;font-size:11px;opacity:.7}
@@ -105,11 +105,25 @@
       </div>
     </div>
     <div class="opt">
-      <label class="title">ความละเอียดพื้นผิว</label>
+      <label class="title">ความละเอียดรูปทรง</label>
       <div class="seg" id="res">
-        <button data-v="128">ร่าง<span>เร็วสุด</span></button>
-        <button data-v="256" class="on">ปกติ<span>แนะนำ</span></button>
-        <button data-v="320">ละเอียด<span>ไฟล์ใหญ่</span></button>
+        <button data-v="256">ปกติ<span>256</span></button>
+        <button data-v="320">ละเอียด<span>320</span></button>
+        <button data-v="384" class="on">สูง<span>384</span></button>
+        <button data-v="448">สูงมาก<span>448</span></button>
+        <button data-v="512">สูงสุด<span>512</span></button>
+      </div>
+    </div>
+    <div class="opt">
+      <div class="toggle on" id="smooth">
+        <div>ทำผิวเรียบ<small>ลบรอยขั้นบันไดบนผิวโมเดล</small></div>
+        <div class="sw"></div>
+      </div>
+    </div>
+    <div class="opt">
+      <div class="toggle" id="color">
+        <div>ลงสีโมเดล<small>ปิดไว้จะได้โมเดลสีเทา เห็นรูปทรงชัด และเร็วขึ้น</small></div>
+        <div class="sw"></div>
       </div>
     </div>
     <div class="opt">
@@ -152,7 +166,7 @@
 <script>
 const $ = s => document.querySelector(s);
 const STEPS = [["queued","รอคิว"],["preprocess","ตัดพื้นหลัง / เตรียมภาพ"],["model","AI สร้างรูปทรง 3 มิติ"],["mesh","สร้างพื้นผิวโมเดล"],["export","บันทึกไฟล์"]];
-let file = null, current = null, pollTimer = null, tick = null, opts = {remove_bg:true, resolution:256};
+let file = null, current = null, pollTimer = null, tick = null, opts = {remove_bg:true, resolution:384, smooth:true, color:false};
 
 // ----- เลือกภาพ -----
 const drop = $("#drop"), input = $("#file");
@@ -171,7 +185,8 @@ function setFile(f){
 }
 
 // ----- ตั้งค่า -----
-$("#rmbg").onclick = e => { e.currentTarget.classList.toggle("on"); opts.remove_bg = e.currentTarget.classList.contains("on"); };
+[["#rmbg","remove_bg"],["#smooth","smooth"],["#color","color"]].forEach(([sel,key]) =>
+  $(sel).onclick = e => { e.currentTarget.classList.toggle("on"); opts[key] = e.currentTarget.classList.contains("on"); });
 document.querySelectorAll("#res button").forEach(b => b.onclick = () => {
   document.querySelectorAll("#res button").forEach(x => x.classList.remove("on")); b.classList.add("on"); opts.resolution = +b.dataset.v;
 });
@@ -182,7 +197,7 @@ $("#go").onclick = async () => {
   if(!file) return;
   $("#go").disabled = true;
   const fd = new FormData();
-  fd.append("image", file); fd.append("remove_bg", opts.remove_bg); fd.append("resolution", opts.resolution); fd.append("fg_ratio", $("#fg").value/100);
+  fd.append("image", file); fd.append("remove_bg", opts.remove_bg); fd.append("resolution", opts.resolution); fd.append("smooth", opts.smooth); fd.append("color", opts.color); fd.append("fg_ratio", $("#fg").value/100);
   try{
     const r = await fetch("api/jobs", {method:"POST", body:fd});
     const j = await r.json();

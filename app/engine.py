@@ -46,13 +46,20 @@ def _prepare(image, remove_bg, fg_ratio, rembg_session):
     return Image.fromarray((rgb * 255).astype(np.uint8))
 
 
+def _post(mesh, smooth):
+    """ทำผิวเรียบ (Taubin) ลบรอยขั้นบันไดจาก marching cubes โดยไม่ทำให้โมเดลหดตัว"""
+    if smooth:
+        trimesh.smoothing.filter_taubin(mesh, lamb=0.5, nu=-0.53, iterations=10)
+    return mesh
+
+
 class MockEngine:
     name = "mock"
 
     def __init__(self):
         self._rembg = None
 
-    def run(self, image_path, out_dir, remove_bg=True, resolution=256, fg_ratio=0.85, progress=lambda s: None):
+    def run(self, image_path, out_dir, remove_bg=True, resolution=256, fg_ratio=0.85, color=False, smooth=True, progress=lambda s: None):
         progress("preprocess")
         img = _prepare(Image.open(image_path), False, fg_ratio, None)
         img.save(os.path.join(out_dir, "processed.png"))
@@ -60,9 +67,10 @@ class MockEngine:
         time.sleep(2)
         progress("mesh")
         mesh = trimesh.creation.icosphere(subdivisions=4)
-        color = np.array(img.resize((1, 1)).getpixel((0, 0)) + (255,), dtype=np.uint8)
-        mesh.visual.vertex_colors = np.tile(color, (len(mesh.vertices), 1))
-        return mesh
+        if color:
+            c = np.array(img.resize((1, 1)).getpixel((0, 0)) + (255,), dtype=np.uint8)
+            mesh.visual.vertex_colors = np.tile(c, (len(mesh.vertices), 1))
+        return _post(mesh, smooth)
 
 
 class TripoSREngine:
@@ -86,7 +94,7 @@ class TripoSREngine:
         self.model.to("cpu")
         self.rembg_session = rembg.new_session()
 
-    def run(self, image_path, out_dir, remove_bg=True, resolution=256, fg_ratio=0.85, progress=lambda s: None):
+    def run(self, image_path, out_dir, remove_bg=True, resolution=256, fg_ratio=0.85, color=False, smooth=True, progress=lambda s: None):
         progress("preprocess")
         img = _prepare(Image.open(image_path), remove_bg, fg_ratio, self.rembg_session)
         img.save(os.path.join(out_dir, "processed.png"))
@@ -94,8 +102,16 @@ class TripoSREngine:
         with self.torch.no_grad():
             scene_codes = self.model([img], device="cpu")
         progress("mesh")
-        mesh = self.model.extract_mesh(scene_codes, True, resolution=resolution)[0]
-        return mesh
+        try:
+            mesh = self.model.extract_mesh(scene_codes, color, resolution=resolution)[0]
+        except (MemoryError, RuntimeError) as e:
+            if isinstance(e, RuntimeError) and "memory" not in str(e).lower():
+                raise
+            raise RuntimeError(f"หน่วยความจำ (RAM) ไม่พอสำหรับความละเอียด {resolution} ลองลดระดับลง")
+        finally:
+            # คืนหน่วยความจำของกริดความละเอียดสูง
+            self.model.isosurface_helper = None
+        return _post(mesh, smooth)
 
 
 def load_engine():
@@ -105,6 +121,8 @@ def load_engine():
 
 def export(mesh, out_dir):
     _upright(mesh)
+    if mesh.visual.kind is None:  # ไม่ลงสี -> สีเทาดินปั้น ให้เห็นรูปทรงชัด
+        mesh.visual.vertex_colors = np.tile([190, 188, 182, 255], (len(mesh.vertices), 1)).astype(np.uint8)
     mesh.export(os.path.join(out_dir, "model.glb"))
     mesh.export(os.path.join(out_dir, "model.obj"))
     return {"vertices": int(len(mesh.vertices)), "faces": int(len(mesh.faces))}
