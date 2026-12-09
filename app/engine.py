@@ -121,8 +121,9 @@ def load_engine():
 
 def export(mesh, out_dir):
     _upright(mesh)
-    if mesh.visual.kind is None:  # ไม่ลงสี -> สีเทาดินปั้น ให้เห็นรูปทรงชัด
-        mesh.visual.vertex_colors = np.tile([190, 188, 182, 255], (len(mesh.vertices), 1)).astype(np.uint8)
+    # ไม่ลงสีเสมอ -> สีเทาดินปั้น ให้เห็นรูปทรงชัด
+    mesh.visual = trimesh.visual.ColorVisuals(mesh)
+    mesh.visual.vertex_colors = np.tile([190, 188, 182, 255], (len(mesh.vertices), 1)).astype(np.uint8)
     mesh.export(os.path.join(out_dir, "model.glb"))
     mesh.export(os.path.join(out_dir, "model.obj"))
     return {"vertices": int(len(mesh.vertices)), "faces": int(len(mesh.faces))}

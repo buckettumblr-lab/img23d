@@ -136,12 +136,6 @@
       </div>
     </div>
     <div class="opt">
-      <div class="toggle" id="color">
-        <div>ลงสีโมเดล<small>ปิดไว้จะได้โมเดลสีเทา เห็นรูปทรงชัด และเร็วขึ้น</small></div>
-        <div class="sw"></div>
-      </div>
-    </div>
-    <div class="opt">
       <label class="title">ขนาดวัตถุในกรอบ <span class="rangeval" id="fgv">85%</span></label>
       <input type="range" id="fg" min="60" max="95" step="5" value="85">
     </div>
@@ -184,7 +178,7 @@ const $ = s => document.querySelector(s);
 const STEPS = [["queued","รอคิว"],["preprocess","ตัดพื้นหลัง / เตรียมภาพ"],["model","AI สร้างรูปทรง 3 มิติ"],["mesh","สร้างพื้นผิวโมเดล"],["export","บันทึกไฟล์"]];
 const GPU_STEPS = [["preprocess","ตัดพื้นหลัง / เตรียมภาพ (เซิร์ฟเวอร์)"],["load","โหลดโมเดล AI เข้าเครื่องนี้"],["model","AI สร้างรูปทรง 3 มิติ (GPU)"],["mesh","สร้างพื้นผิวโมเดล"],["export","บันทึกไฟล์ขึ้นเซิร์ฟเวอร์"]];
 let device = "server", gpuBusy = false;
-let file = null, current = null, pollTimer = null, tick = null, opts = {remove_bg:true, resolution:384, smooth:true, color:false};
+let file = null, current = null, pollTimer = null, tick = null, opts = {remove_bg:true, resolution:384, smooth:true};
 
 // ----- เลือกภาพ -----
 const drop = $("#drop"), input = $("#file");
@@ -203,7 +197,7 @@ function setFile(f){
 }
 
 // ----- ตั้งค่า -----
-[["#rmbg","remove_bg"],["#smooth","smooth"],["#color","color"]].forEach(([sel,key]) =>
+[["#rmbg","remove_bg"],["#smooth","smooth"]].forEach(([sel,key]) =>
   $(sel).onclick = e => { e.currentTarget.classList.toggle("on"); opts[key] = e.currentTarget.classList.contains("on"); });
 document.querySelectorAll("#res button").forEach(b => b.onclick = () => {
   document.querySelectorAll("#res button").forEach(x => x.classList.remove("on")); b.classList.add("on"); opts.resolution = +b.dataset.v;
@@ -211,7 +205,6 @@ document.querySelectorAll("#res button").forEach(b => b.onclick = () => {
 document.querySelectorAll("#dev button").forEach(b => b.onclick = () => {
   if(b.disabled) return;
   document.querySelectorAll("#dev button").forEach(x => x.classList.remove("on")); b.classList.add("on"); device = b.dataset.v;
-  $("#color").classList.toggle("off", device === "gpu");
 });
 (async () => {
   const g = await checkWebGPU();
@@ -231,7 +224,7 @@ $("#go").onclick = async () => {
   if(device === "gpu") return runGPU();
   $("#go").disabled = true;
   const fd = new FormData();
-  fd.append("image", file); fd.append("remove_bg", opts.remove_bg); fd.append("resolution", opts.resolution); fd.append("smooth", opts.smooth); fd.append("color", opts.color); fd.append("fg_ratio", $("#fg").value/100);
+  fd.append("image", file); fd.append("remove_bg", opts.remove_bg); fd.append("resolution", opts.resolution); fd.append("smooth", opts.smooth); fd.append("fg_ratio", $("#fg").value/100);
   try{
     const r = await fetch("api/jobs", {method:"POST", body:fd});
     const j = await r.json();

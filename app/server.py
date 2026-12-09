@@ -29,6 +29,8 @@ async def isolation_headers(request: Request, call_next):
     resp = await call_next(request)
     resp.headers["Cross-Origin-Opener-Policy"] = "same-origin"
     resp.headers["Cross-Origin-Embedder-Policy"] = "credentialless"
+    if request.url.path in ("/", "/index.html") or request.url.path.endswith(".js") and "/vendor/" not in request.url.path:
+        resp.headers["Cache-Control"] = "no-cache"
     if request.url.path.startswith("/models/") or request.url.path.startswith("/vendor/"):
         resp.headers["Cache-Control"] = "public, max-age=86400"
     return resp
@@ -91,7 +93,7 @@ def worker():
             mesh = state["engine"].run(
                 os.path.join(out, job["input"]), out,
                 remove_bg=job["remove_bg"], resolution=job["resolution"],
-                fg_ratio=job["fg_ratio"], color=job.get("color", True),
+                fg_ratio=job["fg_ratio"], color=False,
                 smooth=job.get("smooth", False), progress=progress,
             )
             progress("export")
@@ -134,7 +136,6 @@ async def create_job(
     remove_bg: bool = Form(True),
     resolution: int = Form(256),
     fg_ratio: float = Form(0.85),
-    color: bool = Form(False),
     smooth: bool = Form(True),
 ):
     ext = os.path.splitext(image.filename or "")[1].lower()
@@ -152,7 +153,7 @@ async def create_job(
     job = {
         "id": jid, "name": image.filename, "input": "input" + ext, "status": "queued", "stage": "queued",
         "created": time.time(), "remove_bg": remove_bg, "resolution": resolution,
-        "fg_ratio": min(max(fg_ratio, 0.5), 0.95), "color": color, "smooth": smooth,
+        "fg_ratio": min(max(fg_ratio, 0.5), 0.95), "color": False, "smooth": smooth,
     }
     jobs[jid] = job
     _save(job)
