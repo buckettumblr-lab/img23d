@@ -39,6 +39,7 @@
   .seg button:last-child{border-right:0}
   .seg button.on{background:var(--ink);color:#fff}
   .seg.two{grid-template-columns:1fr 1fr}
+  .seg.three{grid-template-columns:1fr 1fr 1fr}
   .seg button:disabled{color:#b9b09f;cursor:not-allowed}
   .devnote{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.5}
   .toggle.off{opacity:.45;pointer-events:none}
@@ -108,8 +109,8 @@
     <div class="opt">
       <label class="title">ประมวลผลด้วย</label>
       <div class="seg two" id="dev">
-        <button data-v="gpu" disabled>GPU เครื่องนี้<span>เร็ว</span></button>
-        <button data-v="server" class="on">เซิร์ฟเวอร์<span>CPU · ช้า</span></button>
+        <button data-v="gpu" disabled>GPU เครื่องนี้<span>คุณภาพสูง · Hunyuan3D</span></button>
+        <button data-v="server" class="on">เซิร์ฟเวอร์<span>ร่างเร็ว · TripoSR</span></button>
       </div>
       <div class="devnote" id="devNote">กำลังตรวจ GPU…</div>
     </div>
@@ -121,6 +122,11 @@
     </div>
     <div class="opt">
       <label class="title">ความละเอียดรูปทรง</label>
+      <div class="seg three" id="resg" hidden>
+        <button data-v="64">ปกติ<span>257</span></button>
+        <button data-v="96" class="on">ละเอียด<span>385</span></button>
+        <button data-v="128">สูงสุด<span>513 · ช้า</span></button>
+      </div>
       <div class="seg" id="res">
         <button data-v="256">ปกติ<span>256</span></button>
         <button data-v="320">ละเอียด<span>320</span></button>
@@ -173,12 +179,12 @@
 </main>
 
 <script type="module">
-import { checkWebGPU, imageTo3D, isModelCached } from "./gpu3d.js";
+import { checkGPU, hy3dTo3D, isCached } from "./hy3d.js";
 const $ = s => document.querySelector(s);
 const STEPS = [["queued","รอคิว"],["preprocess","ตัดพื้นหลัง / เตรียมภาพ"],["model","AI สร้างรูปทรง 3 มิติ"],["mesh","สร้างพื้นผิวโมเดล"],["export","บันทึกไฟล์"]];
-const GPU_STEPS = [["preprocess","ตัดพื้นหลัง / เตรียมภาพ (เซิร์ฟเวอร์)"],["load","โหลดโมเดล AI เข้าเครื่องนี้"],["model","AI สร้างรูปทรง 3 มิติ (GPU)"],["mesh","สร้างพื้นผิวโมเดล"],["export","บันทึกไฟล์ขึ้นเซิร์ฟเวอร์"]];
+const GPU_STEPS = [["preprocess","ตัดพื้นหลัง / เตรียมภาพ (เซิร์ฟเวอร์)"],["load","โหลดโมเดล AI เข้าเครื่องนี้"],["cond","AI อ่านภาพ"],["dit","AI สร้างรูปทรง 3 มิติ (5 ขั้น)"],["vae","ถอดรหัสรูปทรง (ร่างหยาบ)"],["mesh","สร้างพื้นผิวละเอียด"],["export","บันทึกไฟล์ขึ้นเซิร์ฟเวอร์"]];
 let device = "server", gpuBusy = false;
-let file = null, current = null, pollTimer = null, tick = null, opts = {remove_bg:true, resolution:384, smooth:true};
+let file = null, current = null, pollTimer = null, tick = null, opts = {remove_bg:true, resolution:384, smooth:true, coarse:96};
 
 // ----- เลือกภาพ -----
 const drop = $("#drop"), input = $("#file");
@@ -202,16 +208,20 @@ function setFile(f){
 document.querySelectorAll("#res button").forEach(b => b.onclick = () => {
   document.querySelectorAll("#res button").forEach(x => x.classList.remove("on")); b.classList.add("on"); opts.resolution = +b.dataset.v;
 });
+document.querySelectorAll("#resg button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#resg button").forEach(x => x.classList.remove("on")); b.classList.add("on"); opts.coarse = +b.dataset.v;
+});
 document.querySelectorAll("#dev button").forEach(b => b.onclick = () => {
   if(b.disabled) return;
   document.querySelectorAll("#dev button").forEach(x => x.classList.remove("on")); b.classList.add("on"); device = b.dataset.v;
+  $("#res").hidden = device === "gpu"; $("#resg").hidden = device !== "gpu";
 });
 (async () => {
-  const g = await checkWebGPU();
+  const g = await checkGPU();
   const btn = $('#dev button[data-v="gpu"]');
   if(g.ok){
     btn.disabled = false; btn.click();
-    $("#devNote").textContent = `พบ GPU: ${g.name}` + (await isModelCached() ? " · มีโมเดลในเครื่องแล้ว" : " · ครั้งแรกจะโหลดโมเดลประมาณ 0.5–1.7 GB");
+    $("#devNote").textContent = `พบ GPU: ${g.name}` + (await isCached() ? " · มีโมเดลในเครื่องแล้ว" : ` · ครั้งแรกจะโหลดโมเดลประมาณ ${g.totalGB.toFixed(1)} GB`) + " · ใช้เวลาหลายนาที";
   } else {
     $("#devNote").textContent = "ใช้ GPU ไม่ได้: " + g.reason;
   }
@@ -244,12 +254,12 @@ async function runGPU(){
   try{
     const fd = new FormData();
     fd.append("image", file); fd.append("remove_bg", opts.remove_bg); fd.append("fg_ratio", $("#fg").value/100);
-    fd.append("resolution", opts.resolution); fd.append("smooth", opts.smooth);
+    fd.append("resolution", 4*opts.coarse+1); fd.append("smooth", opts.smooth); fd.append("model", "hy3d");
     const r = await fetch("api/prepare", {method:"POST", body:fd});
     job = await r.json();
     if(!r.ok) throw new Error(job.detail || "เตรียมภาพไม่สำเร็จ");
     current = job.id; loadHistory();
-    const res = await imageTo3D(`api/jobs/${job.id}/processed.png`, {resolution: opts.resolution, smooth: opts.smooth}, view);
+    const res = await hy3dTo3D(`api/jobs/${job.id}/processed.png`, {coarse: opts.coarse, smooth: opts.smooth}, view);
     const up = new FormData();
     up.append("model", new Blob([res.glb], {type:"model/gltf-binary"}), "model.glb");
     up.append("seconds", (Date.now()-t0)/1000); up.append("gpu", res.device || "");

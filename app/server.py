@@ -218,12 +218,15 @@ async def prepare(
     fg_ratio: float = Form(0.85),
     resolution: int = Form(384),
     smooth: bool = Form(True),
+    model: str = Form("hy3d"),
 ):
     """เตรียมภาพบนเซิร์ฟเวอร์ (ตัดพื้นหลัง) แล้วให้ GPU ของเครื่องผู้ใช้สร้างโมเดลต่อ"""
-    if not 64 <= resolution <= 512:
+    if not 64 <= resolution <= 520:
         raise HTTPException(400, "ความละเอียดไม่ถูกต้อง")
+    if model not in ("hy3d", "triposr"):
+        raise HTTPException(400, "โมเดลไม่ถูกต้อง")
     job = await _new_job(image, {
-        "status": "client", "stage": "preprocess", "device": "client", "remove_bg": remove_bg,
+        "status": "client", "model": model, "stage": "preprocess", "device": "client", "remove_bg": remove_bg,
         "resolution": resolution, "fg_ratio": min(max(fg_ratio, 0.5), 0.95), "smooth": smooth, "color": False,
     })
     out = os.path.join(DATA, job["id"])
@@ -232,8 +235,11 @@ async def prepare(
         from PIL import Image
         with prep_lock:
             sess = _rembg_session() if remove_bg else None
-            img = eng._prepare(Image.open(os.path.join(out, job["input"])), remove_bg, job["fg_ratio"], sess)
-        img.convert("RGB").resize((512, 512), Image.BICUBIC).save(os.path.join(out, "processed.png"))
+            hy = model == "hy3d"
+            img = eng._prepare(Image.open(os.path.join(out, job["input"])), remove_bg, job["fg_ratio"], sess,
+                               bg=1.0 if hy else 0.5)
+        size = 1022 if hy else 512
+        img.convert("RGB").resize((size, size), Image.LANCZOS).save(os.path.join(out, "processed.png"))
 
     import anyio
     try:

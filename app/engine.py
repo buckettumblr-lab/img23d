@@ -21,15 +21,18 @@ def _upright(mesh):
     return mesh
 
 
-def _prepare(image, remove_bg, fg_ratio, rembg_session):
-    """ตัดพื้นหลัง จัดวัตถุให้อยู่กลาง แล้ววางบนพื้นเทา (รูปแบบที่ TripoSR ต้องการ)"""
+def _prepare(image, remove_bg, fg_ratio, rembg_session, bg=0.5):
+    """ตัดพื้นหลัง จัดวัตถุให้อยู่กลาง แล้ววางบนพื้นสีเดียว
+    bg=0.5 พื้นเทา (TripoSR), bg=1.0 พื้นขาว (Hunyuan3D)"""
     image = Image.open(image) if isinstance(image, str) else image
     image.thumbnail((1024, 1024))
-    if not remove_bg:
+    has_alpha = image.mode in ("RGBA", "LA", "P") and image.convert("RGBA").getextrema()[3][0] < 255
+    if has_alpha:
+        image = image.convert("RGBA")
+    elif not remove_bg:
         return image.convert("RGB")
-    import rembg
-
-    if not (image.mode == "RGBA" and image.getextrema()[3][0] < 255):
+    else:
+        import rembg
         image = rembg.remove(image, session=rembg_session)
     arr = np.array(image.convert("RGBA"))
     ys, xs = np.where(arr[..., 3] > 0)
@@ -42,7 +45,7 @@ def _prepare(image, remove_bg, fg_ratio, rembg_session):
     y0, x0 = (full - fg.shape[0]) // 2, (full - fg.shape[1]) // 2
     canvas[y0:y0 + fg.shape[0], x0:x0 + fg.shape[1]] = fg
     f = canvas.astype(np.float32) / 255.0
-    rgb = f[..., :3] * f[..., 3:4] + (1 - f[..., 3:4]) * 0.5
+    rgb = f[..., :3] * f[..., 3:4] + (1 - f[..., 3:4]) * bg
     return Image.fromarray((rgb * 255).astype(np.uint8))
 
 

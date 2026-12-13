@@ -4,10 +4,11 @@
 ใช้โมเดล AI โอเพนซอร์ส TripoSR (MIT) รันบน CPU ไม่ต้องมี GPU
 
 ## สองโหมดการประมวลผล
-- **GPU เครื่องนี้** — เบราว์เซอร์ของผู้ใช้รัน TripoSR ผ่าน WebGPU (ONNX Runtime Web) เซิร์ฟเวอร์แค่ตัดพื้นหลังและเก็บไฟล์
+- **GPU เครื่องนี้ (คุณภาพสูง)** — เบราว์เซอร์ของผู้ใช้รัน Hunyuan3D-2mini-Turbo ผ่าน WebGPU (ONNX Runtime Web) เซิร์ฟเวอร์แค่ตัดพื้นหลังและเก็บไฟล์
+  - ไฟล์โมเดล: huggingface.co/creador/hunyuan3d-2mini-turbo-onnx (Tencent Hunyuan 3D 2.0 Community License — ไม่ครอบคลุม EU/UK/เกาหลีใต้)
   - ต้องเปิดเว็บผ่าน **HTTPS** (WebGPU ใช้ไม่ได้บน http://IP) และใช้ Chrome/Edge รุ่นใหม่
-  - ครั้งแรกเบราว์เซอร์โหลดโมเดล ~485 MB แล้วเก็บแคชไว้
-- **เซิร์ฟเวอร์** — CPU ของเซิร์ฟเวอร์ทำทั้งหมด (ช้า แต่ใช้ได้ทุกเครื่อง)
+  - ครั้งแรกเบราว์เซอร์โหลดโมเดล ~2.8 GB จากเซิร์ฟเวอร์ แล้วเก็บแคชไว้
+- **เซิร์ฟเวอร์ (ร่างเร็ว)** — TripoSR บน CPU ของเซิร์ฟเวอร์ (คุณภาพต่ำกว่า แต่ใช้ได้ทุกเครื่อง)
 
 ### เปิดใช้ HTTPS (เลือกอย่างใดอย่างหนึ่ง)
 1. Cloudflare Tunnel: เพิ่ม Public Hostname เช่น `img23d.somelab.win` → `http://localhost:8090`
@@ -19,8 +20,9 @@
 - `app/server.py`  API (FastAPI) + คิวงานทีละ 1 งาน + เก็บประวัติ 50 งานล่าสุด
 - `app/engine.py`  ตัดพื้นหลัง (rembg) → TripoSR → ส่งออก GLB/OBJ
 - `app/static/index.html`  หน้าเว็บ (ใช้เมาส์ล้วนได้)
-- `app/static/gpu3d.js`  โหมด GPU เครื่องผู้ใช้: ONNX Runtime Web + marching cubes + ทำผิวเรียบ + สร้าง GLB
-- `tools/export_onnx.py`  แปลง TripoSR เป็น ONNX (+ int8) และตรวจผลเทียบ PyTorch (ใช้ RAM ~6 GB)
+- `app/static/hy3d.js`  โหมด GPU: Hunyuan3D (DINOv2 → DiT 5 ขั้น → ShapeVAE) + สร้างผิวแบบหยาบ→ละเอียด
+- `app/static/gpu3d.js`  marching cubes, ทำผิวเรียบ, สร้าง GLB
+- `tools/fetch_hy3d.py`  ดาวน์โหลดไฟล์ ONNX ของ Hunyuan3D มาไว้บนเซิร์ฟเวอร์
 - `install.sh`  ติดตั้งทั้งหมด + ตั้งบริการ systemd ชื่อ `img3d` พอร์ต 8090
 - `data/jobs/`  ไฟล์งาน (สร้างอัตโนมัติ)
 

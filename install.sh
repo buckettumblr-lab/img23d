@@ -39,14 +39,14 @@ done
 echo "==> [6/8] ดาวน์โหลดโมเดล AI (~2 GB ครั้งเดียว)"
 (cd app && ../.venv/bin/python -c "import engine; engine.load_engine(); print('   โหลดโมเดลสำเร็จ')")
 
-echo "==> [7/8] แปลงโมเดลเป็น ONNX สำหรับ GPU ของเครื่องผู้ใช้ (ใช้ RAM ~6 GB, หลายนาที)"
-if [ -s app/static/models/manifest.json ] && [ "${FORCE_ONNX:-0}" != "1" ]; then
-  echo "   มีอยู่แล้ว ข้าม (บังคับทำใหม่: FORCE_ONNX=1 bash install.sh)"
+echo "==> [7/8] ไฟล์โมเดล Hunyuan3D สำหรับ GPU ของเครื่องผู้ใช้ (~2.8 GB ครั้งเดียว)"
+if [ -s app/static/models/hy3d/manifest.json ] && [ "${FORCE_HY3D:-0}" != "1" ]; then
+  echo "   มีอยู่แล้ว ข้าม (บังคับโหลดใหม่: FORCE_HY3D=1 bash install.sh)"
 else
-  sudo systemctl stop img3d 2>/dev/null || true   # คืน RAM ระหว่างแปลง
-  .venv/bin/python tools/export_onnx.py || echo "   แปลงไม่สำเร็จ: ใช้ได้เฉพาะโหมดเซิร์ฟเวอร์ (CPU)"
-  chmod 644 app/static/models/* 2>/dev/null || true
+  .venv/bin/python tools/fetch_hy3d.py || echo "   โหลดไม่สำเร็จ: ใช้ได้เฉพาะโหมดเซิร์ฟเวอร์ (CPU)"
 fi
+# ไฟล์ ONNX ของ TripoSR แบบเก่า (ไม่ใช้แล้ว)
+rm -f app/static/models/encoder*.onnx* app/static/models/field.onnx app/static/models/manifest.json
 
 echo "==> [8/8] ตั้งเป็นบริการ systemd (img3d)"
 sudo tee /etc/systemd/system/img3d.service >/dev/null <<EOF
