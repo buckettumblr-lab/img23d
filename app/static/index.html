@@ -20,6 +20,7 @@
   header h1{font-size:20px;margin:0;font-weight:700;letter-spacing:.2px}
   header .cube{width:30px;height:30px}
   #engine{margin-left:auto;font-size:13px;color:var(--muted);display:flex;align-items:center;gap:8px}
+  #me{display:flex;align-items:center;gap:10px;font-size:14px} @media(max-width:700px){header{flex-wrap:wrap}#engine{margin-left:0;order:3;width:100%}#me{margin-left:auto}#meName{display:none}}
   #engine .dot{width:9px;height:9px;border-radius:50%;background:#c9b98f}
   #engine.ready .dot{background:var(--ok)} #engine.err .dot{background:var(--err)}
   main{display:grid;grid-template-columns:360px 1fr;gap:22px;padding:22px 28px;max-width:1400px;margin:0 auto}
@@ -93,6 +94,7 @@
   <svg class="cube" viewBox="0 0 32 32"><path d="M16 2 29 9v14l-13 7-13-7V9z" fill="#e2572b"/><path d="M16 16 29 9v14l-13 7z" fill="#b8411c"/><path d="M16 16v14L3 23V9z" fill="#f08a5d"/></svg>
   <h1>ภาพเดียว → โมเดล 3 มิติ</h1>
   <div id="engine"><span class="dot"></span><span id="engineText">กำลังเชื่อมต่อ…</span></div>
+  <nav id="me"><a class="btn" href="/somelab/">somelab</a><span id="meName"></span><button class="btn" id="out">ออกจากระบบ</button></nav>
 </header>
 
 <main>
@@ -321,7 +323,8 @@ function showModel(j){
 }
 function showError(j){
   clearInterval(tick); lastStart = 0; $("#actions").hidden = true;
-  $("#stage").innerHTML = `<div class="center"><div style="font-size:40px">⚠️</div><div><b>สร้างโมเดลไม่สำเร็จ</b></div><div class="msg err">${j.error||""}</div></div>`;
+  $("#stage").innerHTML = `<div class="center"><div style="font-size:40px">⚠️</div><div><b>สร้างโมเดลไม่สำเร็จ</b></div><div class="msg err" id="jobErr"></div></div>`;
+  $("#jobErr").textContent = j.error || "";
 }
 $("#spin").onclick = () => { const mv = $("model-viewer"); if(mv) mv.autoRotate = !mv.autoRotate; };
 $("#bgBtn").onclick = () => $("#stage").classList.toggle("dark");
@@ -355,6 +358,10 @@ async function engineStatus(){
       : s.ready ? `พร้อมใช้งาน${s.queue ? ` · ในคิว ${s.queue} งาน` : ""}` : "กำลังโหลดโมเดล AI (ครั้งแรกอาจใช้หลายนาที)…";
   }catch{ $("#engineText").textContent = "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้"; }
 }
+// ----- บัญชี -----
+const _fetch = window.fetch; window.fetch = async (...a) => { const r = await _fetch(...a); if(r.status === 401 && String(a[0]).startsWith("api/")) location.reload(); return r; }; // หลุดจากระบบ: กลับหน้าล็อกอิน
+$("#out").onclick = async () => { await _fetch("api/logout", {method:"POST"}); location.reload(); };
+_fetch("api/session").then(r => r.json()).then(s => { $("#meName").textContent = s.user ? s.user.name : ""; }).catch(() => {});
 engineStatus(); setInterval(engineStatus, 5000); loadHistory();
 </script>
 </body>

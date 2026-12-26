@@ -2,10 +2,8 @@
 # ติดตั้งเว็บแอพ ภาพเดียว -> โมเดล 3 มิติ (TripoSR บน CPU)
 # ใช้: bash install.sh   (รันในโฟลเดอร์ img3d ด้วยผู้ใช้ปกติ ไม่ต้อง sudo นำหน้า)
 set -euo pipefail
+[ -r /etc/somelab-keys/img23d ] || { echo "ต้องติดตั้ง somelab ก่อน: sudo bash /var/www/html/somelab/deploy/setup.sh" >&2; exit 1; }
 cd "$(dirname "$0")"
-APP_DIR="$(pwd)"
-PORT="${PORT:-8090}"
-RUN_USER="$(id -un)"
 
 echo "==> [1/8] แพ็กเกจระบบ"
 sudo apt-get update -y
@@ -48,32 +46,6 @@ fi
 # ไฟล์ ONNX ของ TripoSR แบบเก่า (ไม่ใช้แล้ว)
 rm -f app/static/models/encoder*.onnx* app/static/models/field.onnx app/static/models/manifest.json
 
-echo "==> [8/8] ตั้งเป็นบริการ systemd (img3d)"
-sudo tee /etc/systemd/system/img3d.service >/dev/null <<EOF
-[Unit]
-Description=Image to 3D web app (TripoSR CPU)
-After=network-online.target
-
-[Service]
-User=${RUN_USER}
-WorkingDirectory=${APP_DIR}/app
-Environment=ENGINE=triposr
-Environment=TRIPOSR_DIR=${APP_DIR}/TripoSR
-Environment=DATA_DIR=${APP_DIR}/data/jobs
-Environment=KEEP_JOBS=50
-ExecStart=${APP_DIR}/.venv/bin/uvicorn server:app --host 0.0.0.0 --port ${PORT}
-Restart=on-failure
-Nice=5
-
-[Install]
-WantedBy=multi-user.target
-EOF
-sudo systemctl daemon-reload
-sudo systemctl enable img3d
-sudo systemctl restart img3d
-sleep 3
-systemctl --no-pager --lines=0 status img3d || true
-IP="$(hostname -I | awk '{print $1}')"
-echo
-echo "เสร็จแล้ว เปิดเว็บที่: http://${IP}:${PORT}"
+echo "==> [8/8] ตั้งเป็นบริการ systemd (img3d) และเปิดที่ /img23d/"
+bash deploy/setup.sh
 echo "(โหมด GPU เครื่องผู้ใช้ต้องเปิดผ่าน HTTPS — ดู README)"
