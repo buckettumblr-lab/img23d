@@ -10,14 +10,17 @@
   - ครั้งแรกเบราว์เซอร์โหลดโมเดล ~2.8 GB จากเซิร์ฟเวอร์ แล้วเก็บแคชไว้
 - **เซิร์ฟเวอร์ (ร่างเร็ว)** — TripoSR บน CPU ของเซิร์ฟเวอร์ (คุณภาพต่ำกว่า แต่ใช้ได้ทุกเครื่อง)
 
-### เปิดใช้ HTTPS (เลือกอย่างใดอย่างหนึ่ง)
-1. Cloudflare Tunnel: เพิ่ม Public Hostname เช่น `img23d.somelab.win` → `http://localhost:8090`
-   (ระบบนี้ไม่มีระบบล็อกอิน ถ้าเปิดออกอินเทอร์เน็ตควรตั้ง Cloudflare Access จำกัดคนเข้า)
-2. ทดสอบในวง LAN: ใน Chrome เปิด `chrome://flags/#unsafely-treat-insecure-origin-as-secure`
-   ใส่ `http://10.0.0.69:8090` เลือก Enabled แล้วกด Relaunch (ทำทีละเครื่อง)
+## ที่อยู่และการเข้าใช้
+- เปิดที่ https://somelab.win/img23d/ (HTTPS ใช้โหมด GPU ได้) หรือ http://10.0.0.69/img23d/
+- ใช้บัญชี somelab ที่ได้สิทธิ์ img23d ล็อกอิน somelab อยู่แล้วเข้าได้เลย ไม่อย่างนั้นล็อกอินที่หน้านี้ด้วยชื่อกับรหัสผ่านเดียวกัน
+- แต่ละคนเห็นเฉพาะงานของตัวเอง งานเก่าก่อนมีล็อกอินเห็นได้เฉพาะผู้ดูแลหลักของ somelab
+- บริการรับเฉพาะจากในเครื่อง ที่อยู่เดิม http://10.0.0.69:8090 ใช้ไม่ได้แล้ว
+- อัปเดต: `cd ~/img23d && git pull && bash deploy/setup.sh`
 
 ## โครงสร้าง
-- `app/server.py`  API (FastAPI) + คิวงานทีละ 1 งาน + เก็บประวัติ 50 งานล่าสุด
+- `app/server.py`  API (FastAPI) + คิวงานทีละ 1 งาน + เก็บประวัติ 50 งานล่าสุดของแต่ละคน
+- `app/auth.py`  เข้าใช้ด้วยบัญชี somelab
+- `deploy/`  ต่อกับ somelab: บริการ systemd และ Apache
 - `app/engine.py`  ตัดพื้นหลัง (rembg) → TripoSR → ส่งออก GLB/OBJ
 - `app/static/index.html`  หน้าเว็บ (ใช้เมาส์ล้วนได้)
 - `app/static/hy3d.js`  โหมด GPU: Hunyuan3D (DINOv2 → DiT 5 ขั้น → ShapeVAE) + สร้างผิวแบบหยาบ→ละเอียด
@@ -37,7 +40,11 @@
 - `KEEP_JOBS`  จำนวนงานที่เก็บไว้
 - `MAX_UPLOAD_MB`  ขนาดไฟล์สูงสุด (ค่าเริ่มต้น 15)
 
+## ทดสอบ
+`python3 tests/test_auth.py` ใช้ engine จำลองกับ somelab จำลอง ไม่แตะข้อมูลจริง
+
 ## API
+ทุกคำสั่งยกเว้น `login` `logout` `session` `health` ต้องล็อกอินก่อน
 - `POST /api/prepare` ตัดพื้นหลังให้โหมด GPU → `POST /api/jobs/{id}/result` (อัปโหลด GLB) / `POST /api/jobs/{id}/fail`
 - `POST /api/jobs` (image, remove_bg, resolution 128/192/256/320, fg_ratio) → id
 - `GET /api/jobs/{id}` สถานะ, `GET /api/jobs/{id}/model.glb|model.obj|processed.png`

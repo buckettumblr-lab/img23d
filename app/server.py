@@ -8,9 +8,10 @@ import traceback
 import uuid
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+import auth
 import engine as eng
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -20,7 +21,39 @@ MAX_MB = int(os.environ.get("MAX_UPLOAD_MB", 15))
 ALLOWED = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 os.makedirs(DATA, exist_ok=True)
 
-app = FastAPI(title="Image to 3D")
+app = FastAPI(title="Image to 3D", docs_url=None, redoc_url=None, openapi_url=None)
+who = auth.Auth(os.path.join(DATA, "..", "auth.sqlite3"))
+BASE_PATH = os.environ.get("BASE_PATH", "/img23d/")  # ที่อยู่บนเว็บ ใช้จำกัดขอบเขต cookie
+OPEN = {"/api/login", "/api/logout", "/api/session", "/api/health"}
+
+
+def _down():
+    return JSONResponse({"detail": "ติดต่อระบบบัญชี somelab ไม่ได้ ลองใหม่อีกครั้ง"}, 503)
+
+
+@app.middleware("http")
+async def gate(request: Request, call_next):
+    """หน้าเว็บกับ API ต้องล็อกอินก่อน ไฟล์ประกอบหน้าเว็บเปิดได้"""
+    path = request.url.path
+    if request.method not in ("GET", "HEAD"):
+        o = request.headers.get("origin", "")
+        if o.split("://", 1)[-1] != request.headers.get("host", ""):
+            return JSONResponse({"detail": "คำขอไม่ถูกต้อง"}, 403)
+    page = path in ("/", "/index.html")
+    if page or path.startswith("/models/") or (path.startswith("/api/") and path not in OPEN):
+        import anyio
+        try:
+            request.state.user = await anyio.to_thread.run_sync(who.user, request.cookies)
+        except auth.HubDown as e:
+            print("somelab:", e, flush=True)
+            if not page:
+                return _down()
+            request.state.user = None
+        if not request.state.user:
+            if page:
+                return FileResponse(os.path.join(BASE, "static", "login.html"), headers={"Cache-Control": "no-store"})
+            return JSONResponse({"detail": "ต้องเข้าสู่ระบบก่อน"}, 401)
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -29,10 +62,16 @@ async def isolation_headers(request: Request, call_next):
     resp = await call_next(request)
     resp.headers["Cross-Origin-Opener-Policy"] = "same-origin"
     resp.headers["Cross-Origin-Embedder-Policy"] = "credentialless"
+    if resp.headers.get("Cache-Control") == "no-store":  # หน้าล็อกอิน
+        return resp
     if request.url.path in ("/", "/index.html") or request.url.path.endswith(".js") and "/vendor/" not in request.url.path:
         resp.headers["Cache-Control"] = "no-cache"
-    if request.url.path.startswith("/models/") or request.url.path.startswith("/vendor/"):
+    if request.url.path.startswith("/vendor/"):
         resp.headers["Cache-Control"] = "public, max-age=86400"
+    if request.url.path.startswith("/models/") and resp.status_code < 400:
+        resp.headers["Cache-Control"] = "private, max-age=86400"
+    if request.url.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "private, no-store"
     return resp
 
 
@@ -66,10 +105,14 @@ def _load_existing():
 
 
 def _cleanup():
-    done = sorted((j for j in jobs.values() if j["status"] in ("done", "error")), key=lambda j: j["created"])
-    for job in done[:-KEEP_JOBS] if len(done) > KEEP_JOBS else []:
-        shutil.rmtree(os.path.join(DATA, job["id"]), ignore_errors=True)
-        jobs.pop(job["id"], None)
+    # เก็บ KEEP_JOBS งานล่าสุดของแต่ละคน งานของคนหนึ่งจึงไม่ดันงานของอีกคนหาย
+    by = {}
+    for j in sorted((j for j in jobs.values() if j["status"] in ("done", "error")), key=lambda j: j["created"]):
+        by.setdefault(j.get("owner"), []).append(j)
+    for done in by.values():
+        for job in done[:-KEEP_JOBS] if len(done) > KEEP_JOBS else []:
+            shutil.rmtree(os.path.join(DATA, job["id"]), ignore_errors=True)
+            jobs.pop(job["id"], None)
 
 
 def worker():
@@ -110,13 +153,85 @@ def worker():
             _cleanup()
 
 
+def _mine(request, job):
+    """งานเก่าก่อนมีล็อกอินไม่มีเจ้าของ ให้ผู้ดูแล somelab เห็นคนเดียว"""
+    u = request.state.user
+    return job is not None and (job.get("owner") == u["id"] if job.get("owner") is not None else u["role"] == "admin")
+
+
+def _job(request, jid):
+    job = jobs.get(jid)
+    if not _mine(request, job):
+        raise HTTPException(404, "ไม่พบงานนี้")
+    return job
+
+
 def _public(job):
-    j = dict(job)
+    j = {k: v for k, v in job.items() if k != "owner"}
     if j["status"] == "queued":
         ahead = [x for x in jobs.values() if x["status"] in ("queued", "running") and x["created"] < j["created"]]
         j["position"] = len(ahead)
     j["estimate"] = round(state["avg_seconds"])
     return j
+
+
+def _cookie(resp, request, name, val, age):
+    https = request.headers.get("x-forwarded-proto") == "https" or '"https"' in request.headers.get("cf-visitor", "")
+    resp.set_cookie(name, val, max_age=age, path=BASE_PATH, httponly=True, samesite="lax", secure=https)
+
+
+def _ip(request):
+    ip = request.headers.get("x-forwarded-for", "").split(",")[-1].strip() or (request.client.host if request.client else "")
+    return request.headers.get("cf-connecting-ip", ip) if ip in ("127.0.0.1", "::1") else ip
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True}
+
+
+@app.get("/api/session")
+def session(request: Request):
+    """user = คนที่ใช้อยู่, hub = คนที่ล็อกอิน somelab อยู่และกดเข้าต่อได้"""
+    try:
+        u = who.user(request.cookies)
+        h = None if u else who.from_hub(request.cookies)
+    except auth.HubDown:
+        return _down()
+    return {"user": u and {"name": u["name"]}, "hub": h and {"name": h["name"]}}
+
+
+@app.post("/api/login")
+def do_login(request: Request, who_: str = Form("", alias="who"), password: str = Form(""), hub: bool = Form(False)):
+    try:
+        if hub:
+            u = who.from_hub(request.cookies)
+            if not u:
+                raise HTTPException(401, "ออกจาก somelab ไปแล้ว ใส่ชื่อกับรหัสผ่านแทน")
+            resp = JSONResponse({"ok": True})
+        else:
+            if len(who_) > 190 or len(password) > 128:
+                raise HTTPException(401, "ชื่อผู้ใช้ อีเมล หรือรหัสผ่านไม่ถูกต้อง")
+            tok, u = who.login(who_, password, _ip(request))
+            who.logout(request.cookies)
+            resp = JSONResponse({"ok": True})
+            _cookie(resp, request, auth.SID, tok, auth.DAYS * 86400)
+    except auth.Denied as e:
+        raise HTTPException(e.code, e.msg)
+    except auth.HubDown as e:
+        print("somelab:", e, flush=True)
+        return _down()
+    _cookie(resp, request, auth.OUT, "", 0)
+    return resp
+
+
+@app.post("/api/logout")
+def do_logout(request: Request):
+    who.logout(request.cookies)
+    resp = JSONResponse({"ok": True})
+    _cookie(resp, request, auth.SID, "", 0)
+    _cookie(resp, request, auth.OUT, "1", auth.DAYS * 86400)  # กันเข้าเองอีกทันทีเพราะยังล็อกอิน somelab อยู่
+    return resp
 
 
 @app.get("/api/status")
@@ -132,6 +247,7 @@ def status():
 
 @app.post("/api/jobs")
 async def create_job(
+    request: Request,
     image: UploadFile = File(...),
     remove_bg: bool = Form(True),
     resolution: int = Form(256),
@@ -154,6 +270,7 @@ async def create_job(
         "id": jid, "name": image.filename, "input": "input" + ext, "status": "queued", "stage": "queued",
         "created": time.time(), "remove_bg": remove_bg, "resolution": resolution,
         "fg_ratio": min(max(fg_ratio, 0.5), 0.95), "color": False, "smooth": smooth,
+        "owner": request.state.user["id"],
     }
     jobs[jid] = job
     _save(job)
@@ -162,22 +279,18 @@ async def create_job(
 
 
 @app.get("/api/jobs")
-def list_jobs():
-    return [_public(j) for j in sorted(jobs.values(), key=lambda j: -j["created"])[:30]]
+def list_jobs(request: Request):
+    return [_public(j) for j in sorted((j for j in jobs.values() if _mine(request, j)), key=lambda j: -j["created"])[:30]]
 
 
 @app.get("/api/jobs/{jid}")
-def get_job(jid: str):
-    if jid not in jobs:
-        raise HTTPException(404, "ไม่พบงานนี้")
-    return _public(jobs[jid])
+def get_job(request: Request, jid: str):
+    return _public(_job(request, jid))
 
 
 @app.delete("/api/jobs/{jid}")
-def delete_job(jid: str):
-    job = jobs.get(jid)
-    if not job:
-        raise HTTPException(404, "ไม่พบงานนี้")
+def delete_job(request: Request, jid: str):
+    job = _job(request, jid)
     if job["status"] in ("queued", "running"):
         raise HTTPException(400, "งานนี้ยังประมวลผลอยู่")
     shutil.rmtree(os.path.join(DATA, jid), ignore_errors=True)
@@ -213,6 +326,7 @@ def _rembg_session():
 
 @app.post("/api/prepare")
 async def prepare(
+    request: Request,
     image: UploadFile = File(...),
     remove_bg: bool = Form(True),
     fg_ratio: float = Form(0.85),
@@ -228,6 +342,7 @@ async def prepare(
     job = await _new_job(image, {
         "status": "client", "model": model, "stage": "preprocess", "device": "client", "remove_bg": remove_bg,
         "resolution": resolution, "fg_ratio": min(max(fg_ratio, 0.5), 0.95), "smooth": smooth, "color": False,
+        "owner": request.state.user["id"],
     })
     out = os.path.join(DATA, job["id"])
 
@@ -254,9 +369,9 @@ async def prepare(
 
 
 @app.post("/api/jobs/{jid}/result")
-async def upload_result(jid: str, model: UploadFile = File(...), seconds: float = Form(0), gpu: str = Form("")):
-    job = jobs.get(jid)
-    if not job or job["status"] != "client":
+async def upload_result(request: Request, jid: str, model: UploadFile = File(...), seconds: float = Form(0), gpu: str = Form("")):
+    job = _job(request, jid)
+    if job["status"] != "client":
         raise HTTPException(404, "ไม่พบงานที่รอผลจากเครื่องผู้ใช้")
     out = os.path.join(DATA, jid)
     with open(os.path.join(out, "model.glb"), "wb") as f:
@@ -283,9 +398,9 @@ async def upload_result(jid: str, model: UploadFile = File(...), seconds: float 
 
 
 @app.post("/api/jobs/{jid}/fail")
-async def client_fail(jid: str, error: str = Form("")):
-    job = jobs.get(jid)
-    if job and job["status"] == "client":
+async def client_fail(request: Request, jid: str, error: str = Form("")):
+    job = _job(request, jid)
+    if job["status"] == "client":
         job.update(status="error", error=("GPU เครื่องผู้ใช้: " + error)[:500])
         _save(job)
     return {"ok": True}
@@ -295,9 +410,9 @@ FILES = {"model.glb": "model/gltf-binary", "model.obj": "text/plain", "processed
 
 
 @app.get("/api/jobs/{jid}/{fname}")
-def get_file(jid: str, fname: str):
-    job = jobs.get(jid)
-    if not job or fname not in FILES:
+def get_file(request: Request, jid: str, fname: str):
+    job = _job(request, jid)
+    if fname not in FILES:
         raise HTTPException(404)
     path = os.path.join(DATA, jid, fname)
     if not os.path.exists(path):
